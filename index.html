@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>掌中莲 · Lotus in Hand</title>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<style>
+  :root{
+    --bg:#0b0f0d;
+    --ink:#e8e6dc;
+    --muted:#8c948a;
+    --jade:#9fc0a6;
+    --gold:#c9a86a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:"Songti SC","Noto Serif SC",Georgia,serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  /* 背景氛围：柔和光晕 + 细微噪点质感 */
+  .ambient{
+    position:fixed;inset:0;z-index:0;
+    background:
+      radial-gradient(60% 55% at 50% 42%, rgba(58,86,66,.20) 0%, rgba(20,32,25,.10) 45%, transparent 72%),
+      radial-gradient(80% 80% at 50% 120%, rgba(30,48,38,.25) 0%, transparent 60%),
+      var(--bg);
+  }
+  .ambient::after{
+    content:"";position:absolute;inset:0;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+    mix-blend-mode:soft-light;pointer-events:none;
+  }
+
+  .stage{position:relative;z-index:1;height:100%;display:flex;align-items:center;justify-content:center}
+
+  /* 标题 */
+  header{
+    position:fixed;top:0;left:0;right:0;z-index:5;
+    padding:34px 46px;
+    display:flex;justify-content:space-between;align-items:flex-start;
+    pointer-events:none;
+  }
+  .brand .title{
+    font-size:27px;letter-spacing:.42em;font-weight:400;
+    color:var(--ink);
+  }
+  .brand .sub{
+    margin-top:9px;font-size:10px;letter-spacing:.34em;
+    color:var(--muted);text-transform:uppercase;font-family:Georgia,serif;
+  }
+  .seal{
+    width:38px;height:38px;border:1px solid rgba(201,168,106,.55);
+    color:var(--gold);display:flex;align-items:center;justify-content:center;
+    font-size:15px;letter-spacing:0;line-height:1;border-radius:2px;
+    background:rgba(201,168,106,.05);
+  }
+
+  /* 花朵：单独居中，极轻微呼吸摆动 */
+  .plant{
+    position:relative;
+    width:min(80vh,760px);
+    height:min(80vh,760px);
+    transform-origin:50% 52%;
+    animation:sway 9s ease-in-out infinite;
+  }
+  @keyframes sway{
+    0%,100%{transform:rotate(-0.7deg) translateY(-4px)}
+    50%{transform:rotate(0.7deg) translateY(4px)}
+  }
+  /* 花头：帧自带透明背景，花瓣直接融入页面光晕，无任何裁切遮罩 */
+  .bloom{
+    position:absolute;inset:0;
+  }
+  .bloom canvas{width:100%;height:100%;object-fit:contain;display:block}
+
+  /* 底部控制区 */
+  footer{
+    position:fixed;left:0;right:0;bottom:0;z-index:5;
+    padding:0 46px 34px;
+    display:flex;flex-direction:column;align-items:center;gap:15px;
+  }
+  .status{
+    font-size:12px;letter-spacing:.18em;color:var(--muted);
+    display:flex;align-items:center;gap:9px;min-height:18px;
+    transition:color .3s;
+  }
+  .status .dot{
+    width:6px;height:6px;border-radius:50%;
+    background:var(--muted);box-shadow:0 0 0 0 rgba(159,192,166,.4);
+    transition:background .3s;
+  }
+  .status.live{color:var(--jade)}
+  .status.live .dot{background:var(--jade);animation:pulse 2s infinite}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(159,192,166,.5)}
+    70%{box-shadow:0 0 0 8px rgba(159,192,166,0)}
+    100%{box-shadow:0 0 0 0 rgba(159,192,166,0)}
+  }
+  .track{
+    width:min(360px,60vw);height:26px;
+    position:relative;cursor:pointer;pointer-events:auto;
+    display:flex;align-items:center;
+  }
+  /* 视觉细线（居中），点击热区由外层 track 提供 */
+  .track::before{
+    content:"";position:absolute;left:0;right:0;top:50%;height:2px;
+    transform:translateY(-50%);background:rgba(232,230,220,.14);border-radius:2px;
+  }
+  .track .fill{position:absolute;left:0;top:50%;height:2px;width:0%;
+    transform:translateY(-50%);
+    background:linear-gradient(90deg,var(--jade),var(--gold));border-radius:2px;
+    pointer-events:none;z-index:1}
+  .track .knob{position:absolute;top:50%;left:0%;width:13px;height:13px;
+    transform:translate(-50%,-50%);border-radius:50%;
+    background:var(--ink);box-shadow:0 0 12px rgba(159,192,166,.7);
+    pointer-events:none;z-index:2}
+  .hint{font-size:11px;letter-spacing:.16em;color:var(--muted)}
+  .hint b{color:var(--gold);font-weight:400}
+
+  /* 摄像头小窗 */
+  .cam{
+    position:fixed;right:46px;bottom:36px;z-index:6;
+    width:128px;height:158px;border-radius:4px;overflow:hidden;
+    border:1px solid rgba(232,230,220,.14);
+    background:rgba(0,0,0,.35);
+    box-shadow:0 12px 36px rgba(0,0,0,.5);
+  }
+  .cam video,.cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .cam video{transform:scaleX(-1)}
+  .cam canvas{pointer-events:none}
+  .cam .hud{
+    position:absolute;left:0;right:0;top:0;padding:5px 6px;
+    font-size:9px;font-family:Georgia,serif;color:#c9a86a;
+    background:linear-gradient(rgba(0,0,0,.62),transparent);
+    text-align:center;letter-spacing:.04em;
+  }
+  .cam .label{
+    position:absolute;left:0;right:0;bottom:0;padding:5px 8px;
+    font-size:9px;letter-spacing:.14em;color:#dfe4dc;
+    background:linear-gradient(transparent,rgba(0,0,0,.65));
+    font-family:Georgia,serif;
+  }
+  .cam.off{display:flex;align-items:center;justify-content:center}
+  .cam.off .label{bottom:8px;text-align:center;background:none}
+
+  /* 提示气泡 */
+  .tip{
+    position:fixed;left:46px;bottom:36px;z-index:6;
+    font-size:11px;line-height:1.9;color:var(--muted);letter-spacing:.08em;
+    max-width:210px;
+  }
+  .tip .k{
+    display:inline-block;padding:1px 7px;margin-right:4px;
+    border:1px solid rgba(232,230,220,.2);border-radius:3px;
+    font-family:Georgia,serif;color:var(--ink);font-size:10px;
+  }
+  @media(max-width:720px){
+    header{padding:20px}.brand .title{font-size:20px}
+    .cam{width:84px;height:110px;right:16px;bottom:16px}
+    footer{padding:0 16px 20px}.tip,.seal{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="ambient"></div>
+
+<header>
+  <div class="brand">
+    <div class="title">掌中莲</div>
+    <div class="sub">Lotus · in · Hand</div>
+  </div>
+  <div class="seal">蓮</div>
+</header>
+
+<div class="stage">
+  <div class="plant">
+    <div class="bloom">
+      <canvas id="bloomCanvas" width="1024" height="1024"></canvas>
+      <img id="bloom" src="frames_hi/f_000.webp?v=9" style="display:none" alt="">
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">正在连接摄像头…</span></div>
+  <div class="track" id="track"><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div>
+  <div class="hint">捏合 <b>花苞</b> &nbsp;·&nbsp; 张开 <b>绽放</b></div>
+</footer>
+
+<div class="tip">
+  <span class="k">手势</span> 摄像头前捏合 / 张开手指<br>
+  <span class="k">鼠标</span> 拖动下方进度条
+</div>
+
+<div class="cam" id="camBox">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div class="hud" id="hud">pinch -- · 0%</div>
+  <div class="label">HAND TRACKING</div>
+</div>
+
+<script>
+const bloomImg = document.getElementById('bloom');       // 隐藏的预加载载体
+const bloomCanvas = document.getElementById('bloomCanvas');
+const bctx = bloomCanvas.getContext('2d');
+const cam = document.getElementById('cam');
+const overlay = document.getElementById('overlay');
+const camBox = document.getElementById('camBox');
+const statusEl = document.getElementById('status');
+const statusText = document.getElementById('statusText');
+const track = document.getElementById('track');
+const fill = document.getElementById('fill');
+const knob = document.getElementById('knob');
+
+const FRAME_COUNT = 121;
+const frames = new Array(FRAME_COUNT);
+let framesLoaded = 0, videoReady = false, lastDrawnFrame = -1;
+let handActive = false, lastHandTs = 0;
+let target = 0, current = 0;
+let demoActive = true, demoTs = 0;   // 入场自动演示
+
+// 预加载全部帧到内存，按进度直接绘制，彻底避开 video.seek 的浏览器差异
+for(let i=0;i<FRAME_COUNT;i++){
+  const img = new Image();
+  img.src = 'frames_hi/f_'+String(i).padStart(3,'0')+'.webp?v=9';
+  img.onload = ()=>{
+    framesLoaded++;
+    if(framesLoaded===FRAME_COUNT){
+      videoReady = true;
+      demoTs = performance.now();   // 全部就绪后开始演示
+    }
+  };
+  frames[i] = img;
+}
+
+function setStatus(txt, live){
+  statusText.textContent = txt;
+  statusEl.classList.toggle('live', !!live);
+}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+// 调试/程序化控制接口：设置 0~1 的绽放进度
+window.setProgress = function(p){ target = clamp(p,0,1); };
+
+// 阻尼循环：把 target 平滑逼近，并写入视频当前帧
+function tick(){
+  // 入场演示：加载完成后自动缓缓绽放一次，让用户看出画面可交互
+  if(demoActive && videoReady){
+    const el = performance.now() - demoTs - 600;   // 先静止 0.6s
+    if(el > 0){
+      const p = clamp(el/2600, 0, 1);
+      target = 0.62 * (p<0.5 ? 2*p*p : 1-Math.pow(-2*p+2,2)/2);  // ease-in-out
+      if(p >= 1){ demoActive = false; target = 0.62; }
+    }
+  }
+  current += (target - current) * 0.12;
+  fill.style.width = (current*100).toFixed(1)+'%';
+  knob.style.left = (current*100).toFixed(1)+'%';
+  // 按进度映射到帧并绘制（只在该帧变化且已加载时绘制，避免重复开销）
+  const idx = Math.round(clamp(current,0,1) * (FRAME_COUNT-1));
+  if(idx !== lastDrawnFrame && frames[idx] && frames[idx].complete && frames[idx].naturalWidth>0){
+    bctx.clearRect(0,0,bloomCanvas.width,bloomCanvas.height);
+    bctx.drawImage(frames[idx],0,0,bloomCanvas.width,bloomCanvas.height);
+    lastDrawnFrame = idx;
+  }
+  // 手势超时则回落到鼠标控制
+  if(handActive && performance.now() - lastHandTs > 1200){
+    handActive = false;
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+bloomImg.addEventListener('error', ()=> setStatus('图片帧加载失败', false));
+
+// 鼠标 / 触摸备用控制
+let dragging = false;
+function seekFromEvent(e){
+  demoActive = false;                 // 用户已接管，停止演示
+  const r = track.getBoundingClientRect();
+  const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+  if(handActive) handActive = false;
+  target = clamp(x / r.width, 0, 1);
+}
+track.addEventListener('mousedown', e=>{dragging=true;seekFromEvent(e)});
+window.addEventListener('mousemove', e=>{if(dragging)seekFromEvent(e)});
+window.addEventListener('mouseup', ()=>dragging=false);
+track.addEventListener('touchstart', e=>{dragging=true;seekFromEvent(e)},{passive:true});
+window.addEventListener('touchmove', e=>{if(dragging)seekFromEvent(e)},{passive:true});
+window.addEventListener('touchend', ()=>dragging=false);
+
+// 手势识别
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],[0,17]
+];
+function drawHand(lm){
+  const ctx = overlay.getContext('2d');
+  const W = overlay.width, H = overlay.height;
+  ctx.clearRect(0,0,W,H);
+  // 摄像头镜像，关键点也要镜像
+  const px = i => (1 - lm[i].x) * W;
+  const py = i => lm[i].y * H;
+  ctx.strokeStyle = 'rgba(159,192,166,.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  HAND_CONNECTIONS.forEach(([a,b])=>{ctx.moveTo(px(a),py(a));ctx.lineTo(px(b),py(b))});
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(201,168,106,.95)';
+  [[4,'#c9a86a'],[8,'#c9a86a']].forEach(([i])=>{
+    ctx.beginPath();ctx.arc(px(i),py(i),4.5,0,Math.PI*2);ctx.fill();
+  });
+}
+function clearHand(){ overlay.getContext('2d').clearRect(0,0,overlay.width,overlay.height); }
+
+// landmark 是归一化坐标；摄像头画面 640×480，需按宽高比还原，否则水平分量被低估 25%
+const CAM_ASPECT = 640 / 480;
+function dist2(a,b){
+  const dx=(a.x-b.x)*CAM_ASPECT, dy=a.y-b.y;
+  return Math.sqrt(dx*dx+dy*dy);
+}
+// 捏合↔张开映射区间：宽高比修正后的经验值，可用 HUD 显示的 pinch 实测值精确校准
+const PINCH_LO = 0.15, PINCH_HI = 1.30;
+const hudEl = document.getElementById('hud');
+function onResults(res){
+  const hands = res.multiHandLandmarks || [];
+  if(hands.length){
+    const lm = hands[0];
+    // 拇指尖(4) 与 食指尖(8) 的距离，用掌宽归一化
+    const palm = Math.max(dist2(lm[0],lm[9]), 0.001);
+    const pinch = dist2(lm[4],lm[8]) / palm;
+    const p = clamp((pinch - PINCH_LO) / (PINCH_HI - PINCH_LO), 0, 1);
+    demoActive = false;                 // 用户已接管，停止演示
+    target = p;
+    handActive = true; lastHandTs = performance.now();
+    drawHand(lm);
+    if(hudEl) hudEl.textContent = 'pinch ' + pinch.toFixed(2) + ' · ' + Math.round(p*100) + '%';
+    setStatus(p < 0.15 ? '捏合 · 花苞' : p > 0.85 ? '张开 · 绽放' : '调节中 · ' + Math.round(p*100) + '%', true);
+  }else{
+    clearHand();
+    if(hudEl) hudEl.textContent = 'pinch -- · 0%';
+    if(!handActive) setStatus(videoReady ? '未检测到手 · 可拖动进度条' : '正在准备…', false);
+  }
+}
+
+async function initHands(){
+  if(typeof Hands === 'undefined') throw new Error('Hands 库未加载');
+  const hands = new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
+  hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.6, minTrackingConfidence:0.55});
+  hands.onResults(onResults);
+  return hands;
+}
+
+async function start(){
+  // 测试模式：?nocam=1 跳过摄像头，便于无头环境截图验证布局
+  if(new URLSearchParams(location.search).get('nocam')==='1'){
+    camBox.classList.add('off');
+    camBox.innerHTML = '<div class="label">预览模式<br>拖动进度条控制</div>';
+    setStatus('预览模式 · 拖动进度条', false);
+    // 自动展示几个关键状态供截图
+    return;
+  }
+  try{
+    // 先请求摄像头
+    const stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}});
+    cam.srcObject = stream;
+    await cam.play();
+    overlay.width = 640; overlay.height = 480;
+    setStatus('手势模型加载中…', false);
+    const hands = await initHands();
+    const Camera = window.Camera;
+    if(Camera){
+      const c = new Camera(cam, {onFrame: async()=>{ await hands.send({image:cam}); }, width:640, height:480});
+      await c.start();
+    }else{
+      // 退化：手动逐帧推送
+      async function loop(){
+        if(cam.readyState>=2){ try{await hands.send({image:cam})}catch(e){} }
+        requestAnimationFrame(loop);
+      }
+      loop();
+    }
+    setStatus('手势已连接 · 张开手掌', true);
+  }catch(err){
+    console.warn(err);
+    // 无摄像头 / 模型失败：降级为纯鼠标模式
+    camBox.classList.add('off');
+    camBox.innerHTML = '<div class="label">摄像头不可用<br>请用进度条控制</div>';
+    setStatus('鼠标模式 · 拖动下方进度条', false);
+  }
+}
+start();
+</script>
+</body>
+</html>
