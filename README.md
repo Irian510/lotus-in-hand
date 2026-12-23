@@ -28,4 +28,6 @@ python -m http.server 8848
 ## 说明
 
 - 花瓣全程完整呈现、四边零触边，花底黄绿托片为原作保留部分
-- 手势识别依赖 MediaPipe CDN，需联网
+- MediaPipe Hands 模型已全部本地化在 `mediapipe/`，手势识别不依赖外部 CDN、可离线运行
+- 摄像头权限需要 HTTPS 或 localhost 环境；无摄像头时自动降级为鼠标拖动进度条
+- 摄像头小窗顶部 HUD 实时显示 `pinch` 数值与绽放百分比，便于校准捏合/张开区间

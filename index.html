@@ -7,8 +7,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<script src="mediapipe/hands.js"></script>
 <style>
   :root{
     --bg:#0b0f0d;
@@ -204,8 +203,8 @@
 <div class="cam" id="camBox">
   <video id="cam" playsinline muted autoplay></video>
   <canvas id="overlay"></canvas>
-  <div class="hud" id="hud">pinch -- · 0%</div>
-  <div class="label">HAND TRACKING</div>
+  <div class="hud" id="hud">初始化中…</div>
+  <div class="label" id="camLabel">HAND TRACKING</div>
 </div>
 
 <script>
@@ -333,7 +332,11 @@ function dist2(a,b){
 // 捏合↔张开映射区间：宽高比修正后的经验值，可用 HUD 显示的 pinch 实测值精确校准
 const PINCH_LO = 0.15, PINCH_HI = 1.30;
 const hudEl = document.getElementById('hud');
+const camLabel = document.getElementById('camLabel');
+let resultsArrived = false;   // 只有 onResults 真正回传过，才算模型就绪
+
 function onResults(res){
+  resultsArrived = true;
   const hands = res.multiHandLandmarks || [];
   if(hands.length){
     const lm = hands[0];
@@ -346,52 +349,64 @@ function onResults(res){
     handActive = true; lastHandTs = performance.now();
     drawHand(lm);
     if(hudEl) hudEl.textContent = 'pinch ' + pinch.toFixed(2) + ' · ' + Math.round(p*100) + '%';
+    if(camLabel) camLabel.textContent = 'HAND TRACKING';
     setStatus(p < 0.15 ? '捏合 · 花苞' : p > 0.85 ? '张开 · 绽放' : '调节中 · ' + Math.round(p*100) + '%', true);
   }else{
     clearHand();
-    if(hudEl) hudEl.textContent = 'pinch -- · 0%';
-    if(!handActive) setStatus(videoReady ? '未检测到手 · 可拖动进度条' : '正在准备…', false);
+    if(hudEl) hudEl.textContent = '模型就绪 · 未检测到手';
+    if(!handActive) setStatus(videoReady ? '未检测到手 · 把手放进画面' : '正在准备…', false);
   }
 }
 
 async function initHands(){
   if(typeof Hands === 'undefined') throw new Error('Hands 库未加载');
-  const hands = new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
-  hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.6, minTrackingConfidence:0.55});
+  // 模型文件全部本地化，不依赖 CDN；用绝对 URL 避免 Web Worker 内相对路径基准歧义
+  const hands = new Hands({locateFile:f=>new URL('mediapipe/'+f, location.href).href});
+  hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.5});
   hands.onResults(onResults);
   return hands;
 }
 
+// 主动逐帧推送：不依赖 camera_utils.Camera（它会二次 getUserMedia 并在部分浏览器冲突）
 async function start(){
   // 测试模式：?nocam=1 跳过摄像头，便于无头环境截图验证布局
   if(new URLSearchParams(location.search).get('nocam')==='1'){
     camBox.classList.add('off');
     camBox.innerHTML = '<div class="label">预览模式<br>拖动进度条控制</div>';
     setStatus('预览模式 · 拖动进度条', false);
-    // 自动展示几个关键状态供截图
     return;
   }
   try{
-    // 先请求摄像头
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      throw new Error('当前环境不支持摄像头（需 HTTPS 或 localhost）');
+    }
     const stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}});
     cam.srcObject = stream;
     await cam.play();
     overlay.width = 640; overlay.height = 480;
     setStatus('手势模型加载中…', false);
+    if(hudEl) hudEl.textContent = '模型加载中…';
     const hands = await initHands();
-    const Camera = window.Camera;
-    if(Camera){
-      const c = new Camera(cam, {onFrame: async()=>{ await hands.send({image:cam}); }, width:640, height:480});
-      await c.start();
-    }else{
-      // 退化：手动逐帧推送
-      async function loop(){
-        if(cam.readyState>=2){ try{await hands.send({image:cam})}catch(e){} }
-        requestAnimationFrame(loop);
+    if(hudEl) hudEl.textContent = '模型初始化…';
+    let sending = false, failed = 0;
+    async function loop(){
+      if(!sending && cam.readyState>=2){
+        sending = true;
+        try{
+          await hands.send({image:cam});
+          failed = 0;
+          if(resultsArrived && camLabel) camLabel.textContent = 'HAND TRACKING';
+        }catch(e){
+          failed++;
+          console.warn('hands.send', e);
+          if(hudEl && failed>=5) hudEl.textContent = '模型加载失败 · 请刷新';
+          if(failed>=20) setStatus('模型加载异常 · 请用进度条', false);
+        }
+        sending = false;
       }
-      loop();
+      requestAnimationFrame(loop);
     }
-    setStatus('手势已连接 · 张开手掌', true);
+    loop();
   }catch(err){
     console.warn(err);
     // 无摄像头 / 模型失败：降级为纯鼠标模式
